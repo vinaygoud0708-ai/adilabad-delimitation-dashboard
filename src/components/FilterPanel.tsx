@@ -38,6 +38,14 @@ const layerLabels: Array<{ key: LayerKey; label: string }> = [
   { key: 'labels', label: 'Labels' },
 ]
 
+const geoLayerLabels: Array<{ key: LayerKey; label: string; swatch: string }> = [
+  { key: 'highways', label: 'Highways (NH / SH)', swatch: '#f59e0b' },
+  { key: 'roads', label: 'Other roads', swatch: '#cbd5e1' },
+  { key: 'forest', label: 'Forests & reserves', swatch: '#2f855a' },
+  { key: 'rivers', label: 'Rivers & canals', swatch: '#2563eb' },
+  { key: 'lakes', label: 'Lakes & tanks', swatch: '#60a5fa' },
+]
+
 const selectCls = 'w-full rounded-xl border border-ink-200 bg-white px-3 py-2 text-[12.5px] font-medium text-ink-800 shadow-sm focus:border-ink-400 focus:outline-none'
 
 export function FilterPanel(p: Props) {
@@ -221,9 +229,15 @@ export function FilterPanel(p: Props) {
               {l.label}
             </label>
           ))}
-          <label className="flex items-center gap-2 text-[12px] text-ink-300" title="No forest or river vector layer is in the supplied sources">
-            <input type="checkbox" disabled className="h-3.5 w-3.5" /> Forests &amp; rivers <span className="text-[10.5px]">(no source layer supplied)</span>
-          </label>
+          <p className="mt-2 text-[10px] font-bold uppercase tracking-[0.14em] text-ink-400">Roads, forest &amp; water</p>
+          {geoLayerLabels.map((l) => (
+            <label key={l.key} className="flex cursor-pointer items-center gap-2 text-[12px] text-ink-700">
+              <input type="checkbox" checked={p.layers[l.key]} onChange={(e) => p.onLayer(l.key, e.target.checked)} className="h-3.5 w-3.5 accent-[#d6a93b]" />
+              <span className="h-2 w-3.5 rounded-sm" style={{ backgroundColor: l.swatch }} />
+              {l.label}
+            </label>
+          ))}
+          <p className="text-[10px] leading-4 text-ink-400">Source: OpenStreetMap via OpenFreeMap. Reference only, not official boundaries.</p>
         </div>
       </div>
 

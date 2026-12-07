@@ -209,7 +209,7 @@ export interface Dataset {
 export type SelectionMode = 'mandal' | 'village' | 'mixed'
 export type MixedTab = 'mandals' | 'villages'
 export type BasemapMode = 'light' | 'satellite' | 'google'
-export type LayerKey = 'mandals' | 'villages' | 'acBorders' | 'districtBoundary' | 'labels'
+export type LayerKey = 'mandals' | 'villages' | 'acBorders' | 'districtBoundary' | 'labels' | 'highways' | 'roads' | 'forest' | 'rivers' | 'lakes'
 export type LayerVisibility = Record<LayerKey, boolean>
 export type DataTabKey = 'crosswalk' | 'booths' | 'audit'
 

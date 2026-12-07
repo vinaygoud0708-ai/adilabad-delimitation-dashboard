@@ -29,42 +29,114 @@ interface Props {
 const acColorExpr = (prop: string, table: Record<string, string>, fallback = '#94a3b8'): ExpressionSpecification =>
   ['match', ['get', prop], ...Object.entries(table).flat(), fallback] as unknown as ExpressionSpecification
 
+const OSM_LAYERS: Record<'highways' | 'roads' | 'forest' | 'rivers' | 'lakes', string[]> = {
+  forest: ['osm-forest', 'osm-reserve'],
+  lakes: ['osm-lakes', 'osm-lakes-line'],
+  rivers: ['osm-river-area', 'osm-waterway', 'osm-waterway-label'],
+  roads: ['osm-roads-casing', 'osm-roads', 'osm-road-label'],
+  highways: ['osm-highway-casing', 'osm-highway', 'osm-highway-ref'],
+}
+const OSM_ORDER = [...OSM_LAYERS.forest, ...OSM_LAYERS.lakes, ...OSM_LAYERS.rivers, ...OSM_LAYERS.roads, ...OSM_LAYERS.highways]
+const HIGHWAY = ['motorway', 'trunk', 'primary']
+const ROAD = ['secondary', 'tertiary', 'minor']
+
 function baseStyle(): StyleSpecification {
   const sources: StyleSpecification['sources'] = {
     light: {
       type: 'raster',
       tiles: ['a', 'b', 'c'].map((s) => `https://${s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png`),
       tileSize: 256,
+      maxzoom: 19,
       attribution: '© OpenStreetMap contributors © CARTO',
     },
     satellite: {
       type: 'raster',
       tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
       tileSize: 256,
+      maxzoom: 18,
       attribution: 'Imagery © Esri, Maxar, Earthstar Geographics',
     },
+    osm: {
+      type: 'vector',
+      url: 'https://tiles.openfreemap.org/planet',
+      attribution: '© OpenMapTiles © OpenStreetMap contributors',
+    },
   }
+  const inList = (prop: string, list: string[]) => ['in', ['get', prop], ['literal', list]] as unknown as ExpressionSpecification
+  const hidden = { visibility: 'none' as const }
   const layers: StyleSpecification['layers'] = [
     { id: 'bg', type: 'background', paint: { 'background-color': '#e6edf4' } },
     { id: 'light', type: 'raster', source: 'light' },
-    { id: 'satellite', type: 'raster', source: 'satellite', layout: { visibility: 'none' } },
+    { id: 'satellite', type: 'raster', source: 'satellite', layout: hidden, paint: { 'raster-contrast': 0.08, 'raster-saturation': 0.12, 'raster-resampling': 'linear' } },
+    // OpenStreetMap overlays (OpenMapTiles schema)
+    { id: 'osm-forest', type: 'fill', source: 'osm', 'source-layer': 'landcover', filter: ['==', ['get', 'class'], 'wood'], layout: hidden, paint: { 'fill-color': '#2f855a', 'fill-opacity': 0.38 } },
+    { id: 'osm-reserve', type: 'line', source: 'osm', 'source-layer': 'park', layout: hidden, paint: { 'line-color': '#166534', 'line-width': 1.6, 'line-dasharray': [4, 2], 'line-opacity': 0.85 } },
+    { id: 'osm-lakes', type: 'fill', source: 'osm', 'source-layer': 'water', filter: ['!=', ['get', 'class'], 'river'], layout: hidden, paint: { 'fill-color': '#3b82f6', 'fill-opacity': 0.6 } },
+    { id: 'osm-lakes-line', type: 'line', source: 'osm', 'source-layer': 'water', filter: ['!=', ['get', 'class'], 'river'], layout: hidden, paint: { 'line-color': '#1d4ed8', 'line-width': 0.8 } },
+    { id: 'osm-river-area', type: 'fill', source: 'osm', 'source-layer': 'water', filter: ['==', ['get', 'class'], 'river'], layout: hidden, paint: { 'fill-color': '#2563eb', 'fill-opacity': 0.6 } },
+    {
+      id: 'osm-waterway', type: 'line', source: 'osm', 'source-layer': 'waterway', layout: { ...hidden, 'line-cap': 'round', 'line-join': 'round' },
+      filter: inList('class', ['river', 'canal', 'stream']),
+      paint: {
+        'line-color': '#2563eb',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 7, ['match', ['get', 'class'], 'river', 1.4, 0.4], 12, ['match', ['get', 'class'], 'river', 4, 'canal', 2.2, 1.1]] as unknown as ExpressionSpecification,
+        'line-opacity': ['match', ['get', 'class'], 'stream', 0.7, 0.95] as unknown as ExpressionSpecification,
+      },
+    },
+    { id: 'osm-roads-casing', type: 'line', source: 'osm', 'source-layer': 'transportation', minzoom: 9, filter: inList('class', ROAD), layout: { ...hidden, 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#334155', 'line-opacity': 0.55, 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 1.2, 14, 6] } },
+    { id: 'osm-roads', type: 'line', source: 'osm', 'source-layer': 'transportation', minzoom: 9, filter: inList('class', ROAD), layout: { ...hidden, 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['match', ['get', 'class'], 'secondary', '#fde68a', '#f8fafc'] as unknown as ExpressionSpecification, 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 0.6, 14, 4] } },
+    { id: 'osm-highway-casing', type: 'line', source: 'osm', 'source-layer': 'transportation', filter: inList('class', HIGHWAY), layout: { ...hidden, 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#7c2d12', 'line-opacity': 0.8, 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 1.6, 10, 4, 14, 9] } },
+    { id: 'osm-highway', type: 'line', source: 'osm', 'source-layer': 'transportation', filter: inList('class', HIGHWAY), layout: { ...hidden, 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['match', ['get', 'class'], 'primary', '#fbbf24', '#f97316'] as unknown as ExpressionSpecification, 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 0.9, 10, 2.6, 14, 6.5] } },
+    {
+      id: 'osm-waterway-label', type: 'symbol', source: 'osm', 'source-layer': 'waterway', minzoom: 9, filter: ['==', ['get', 'class'], 'river'],
+      layout: { ...hidden, 'symbol-placement': 'line', 'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name_en'], ['get', 'name']] as unknown as ExpressionSpecification, 'text-font': ['Noto Sans Italic'], 'text-size': 12, 'symbol-spacing': 400 },
+      paint: { 'text-color': '#1e3a8a', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 },
+    },
+    {
+      id: 'osm-road-label', type: 'symbol', source: 'osm', 'source-layer': 'transportation_name', minzoom: 12.5, filter: inList('class', ROAD),
+      layout: { ...hidden, 'symbol-placement': 'line', 'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name_en'], ['get', 'name']] as unknown as ExpressionSpecification, 'text-font': ['Noto Sans Regular'], 'text-size': 11 },
+      paint: { 'text-color': '#1f2937', 'text-halo-color': '#ffffff', 'text-halo-width': 1.4 },
+    },
+    {
+      id: 'osm-highway-ref', type: 'symbol', source: 'osm', 'source-layer': 'transportation_name', minzoom: 7, filter: ['all', inList('class', HIGHWAY), ['has', 'ref']] as unknown as ExpressionSpecification,
+      layout: { ...hidden, 'symbol-placement': 'line', 'text-field': ['get', 'ref'], 'text-font': ['Noto Sans Bold'], 'text-size': 11, 'text-rotation-alignment': 'viewport', 'text-pitch-alignment': 'viewport', 'symbol-spacing': 350 },
+      paint: { 'text-color': '#ffffff', 'text-halo-color': '#9a3412', 'text-halo-width': 2.2 },
+    },
   ]
-  if (GOOGLE_KEY) {
-    sources.google = {
+  return { version: 8, glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf', sources, layers }
+}
+
+// Official Google Map Tiles API (2D satellite). Needs a key restricted to this site with "Map Tiles API" enabled.
+async function addGoogleSatellite(map: maplibregl.Map): Promise<boolean> {
+  if (!GOOGLE_KEY) return false
+  try {
+    const r = await fetch(`https://tile.googleapis.com/v1/createSession?key=${GOOGLE_KEY}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mapType: 'satellite', language: 'en-IN', region: 'IN', scale: 'scaleFactor2x', highDpi: true }),
+    })
+    if (!r.ok) throw new Error(`createSession ${r.status}`)
+    const { session } = (await r.json()) as { session: string }
+    map.addSource('google', {
       type: 'raster',
-      tiles: [0, 1, 2].map((n) => `https://mt${n}.googleapis.com/vt/lyrs=s&x={x}&y={y}&z={z}&key=${GOOGLE_KEY}`),
+      tiles: [`https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}?session=${session}&key=${GOOGLE_KEY}`],
       tileSize: 256,
-      attribution: '© Google',
-    }
-    layers.push({ id: 'google', type: 'raster', source: 'google', layout: { visibility: 'none' } })
+      maxzoom: 21,
+      attribution: 'Imagery © Google',
+    })
+    map.addLayer({ id: 'google', type: 'raster', source: 'google', layout: { visibility: 'none' } }, 'satellite')
+    return true
+  } catch (e) {
+    console.warn('Google satellite unavailable', e)
+    return false
   }
-  return { version: 8, sources, layers }
 }
 
 export function MapView(p: Props) {
   const box = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const [ready, setReady] = useState(false)
+  const [googleOk, setGoogleOk] = useState(false)
   const [full, setFull] = useState(false)
   const [hover, setHover] = useState<{ x: number; y: number; html: { kicker: string; title: string; lines: string[]; status?: string } } | null>(null)
   const markers = useRef<{ ac: maplibregl.Marker[]; mandal: maplibregl.Marker[] }>({ ac: [], mandal: [] })
@@ -80,7 +152,7 @@ export function MapView(p: Props) {
       bounds: regionBounds,
       fitBoundsOptions: { padding: 30 },
       attributionControl: { compact: true },
-      maxZoom: 15.5,
+      maxZoom: 18,
     })
     mapRef.current = map
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
@@ -113,6 +185,12 @@ export function MapView(p: Props) {
       map.addLayer({ id: 'mandal-sel', type: 'line', source: 'mandals', paint: { 'line-color': '#b8860b', 'line-width': ['case', ['boolean', ['feature-state', 'sel'], false], 3.6, 0] } })
       map.addLayer({ id: 'ac-line', type: 'line', source: 'acs', paint: { 'line-color': acColorExpr('id', acColors), 'line-width': ['case', ['boolean', ['feature-state', 'hl'], false], 4.5, 2.6], 'line-dasharray': [3, 1.5] } })
       map.addLayer({ id: 'district-line', type: 'line', source: 'district', paint: { 'line-color': '#0b1220', 'line-width': 3.2 } })
+      // overlays sit above the tinted fills but below boundary lines
+      for (const id of OSM_ORDER) map.moveLayer(id, 'village-line')
+      addGoogleSatellite(map).then((ok) => {
+        setGoogleOk(ok)
+        if (ok && propsRef.current.basemap === 'google') map.setLayoutProperty('google', 'visibility', 'visible')
+      })
 
       // labels as HTML markers (raster basemaps carry no glyphs)
       for (const c of data.constituencies) {
@@ -230,6 +308,7 @@ export function MapView(p: Props) {
     map.setLayoutProperty('village-line', 'visibility', vis(p.layers.villages))
     map.setLayoutProperty('ac-line', 'visibility', vis(p.layers.acBorders))
     map.setLayoutProperty('district-line', 'visibility', vis(p.layers.districtBoundary))
+    for (const [k, ids] of Object.entries(OSM_LAYERS)) for (const id of ids) map.setLayoutProperty(id, 'visibility', vis(p.layers[k as keyof typeof OSM_LAYERS]))
     map.fire('zoom')
   }, [p.layers, ready])
 
@@ -239,8 +318,15 @@ export function MapView(p: Props) {
     if (!map || !ready) return
     map.setLayoutProperty('light', 'visibility', p.basemap === 'light' ? 'visible' : 'none')
     map.setLayoutProperty('satellite', 'visibility', p.basemap === 'satellite' ? 'visible' : 'none')
-    if (GOOGLE_KEY) map.setLayoutProperty('google', 'visibility', p.basemap === 'google' ? 'visible' : 'none')
-  }, [p.basemap, ready])
+    if (map.getLayer('google')) map.setLayoutProperty('google', 'visibility', p.basemap === 'google' ? 'visible' : 'none')
+    // keep imagery clear: lighter tints and white boundary lines over satellite
+    const sat = p.basemap !== 'light'
+    map.setPaintProperty('mandal-fill', 'fill-opacity', ['case', ['boolean', ['feature-state', 'sel'], false], sat ? 0.04 : 0.12, ['boolean', ['feature-state', 'hl'], false], sat ? 0.3 : 0.5, sat ? 0.1 : 0.32])
+    map.setPaintProperty('mandal-line', 'line-color', sat ? '#ffffff' : '#1e293b')
+    map.setPaintProperty('mandal-line', 'line-opacity', sat ? 0.8 : 0.55)
+    map.setPaintProperty('village-line', 'line-color', sat ? '#f8fafc' : '#334155')
+    map.setPaintProperty('district-line', 'line-color', sat ? '#fde047' : '#0b1220')
+  }, [p.basemap, ready, googleOk])
 
   // focus on filter change
   useEffect(() => {
@@ -287,7 +373,7 @@ export function MapView(p: Props) {
           <p className="text-[11px] text-ink-500">Click {p.clickTarget === 'village' ? 'villages' : 'mandals'} to {p.clickTarget === 'village' ? 'add, exclude or remove' : 'select or remove'}</p>
         </div>
         <div className="pointer-events-auto flex gap-1 rounded-xl bg-white/95 p-1 shadow-lift ring-1 ring-ink-100">
-          {(['light', 'satellite', ...(GOOGLE_KEY ? ['google'] : [])] as BasemapMode[]).map((b) => (
+          {(['light', 'satellite', ...(googleOk ? ['google'] : [])] as BasemapMode[]).map((b) => (
             <button key={b} onClick={() => p.onBasemap(b)} className={cx(btn, p.basemap === b ? 'bg-ink-900 text-white' : 'text-ink-600 hover:bg-ink-100')}>
               {b === 'light' ? 'Light' : b === 'satellite' ? 'Satellite' : 'Google Satellite'}
             </button>

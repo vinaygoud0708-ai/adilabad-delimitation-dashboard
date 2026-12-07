@@ -46,7 +46,7 @@ const villageColumns: Array<CsvColumn<Village>> = [
   { label: 'Boundary', value: (v) => v.geometryStatus },
 ]
 
-const initialLayers: LayerVisibility = { mandals: true, villages: true, acBorders: true, districtBoundary: true, labels: true }
+const initialLayers: LayerVisibility = { mandals: true, villages: true, acBorders: true, districtBoundary: true, labels: true, highways: true, roads: false, forest: false, rivers: true, lakes: true }
 
 export default function App() {
   const [district, setDistrict] = useState('all')
