@@ -3,7 +3,7 @@ import maplibregl from 'maplibre-gl'
 import type { ExpressionSpecification, StyleSpecification } from 'maplibre-gl'
 import { BarChart3, Crosshair, Maximize2, Minimize2 } from 'lucide-react'
 import type { Aggregate } from '../lib/aggregate'
-import type { BasemapMode, LayerVisibility, Workspace } from '../types'
+import type { BasemapMode, LayerVisibility, MixedTab, SelectionMode, Workspace } from '../types'
 import { acColors, acGeo, acTints, data, districtGeo, mandalById, mandalsGeo, regionBounds, villageById, villagesGeo } from '../lib/data'
 import { cx, fmt, pct } from '../lib/format'
 
@@ -26,6 +26,10 @@ interface Props {
   scopeKicker: string
   scopeName: string
   stats: Aggregate
+  mode: SelectionMode
+  onMode: (m: SelectionMode) => void
+  mixedTab: MixedTab
+  onMixedTab: (t: MixedTab) => void
 }
 
 const acColorExpr = (prop: string, table: Record<string, string>, fallback = '#94a3b8'): ExpressionSpecification =>
@@ -411,21 +415,24 @@ export function MapView(p: Props) {
           ))}
         </div>
       </div>
-      <div className={cx('absolute bottom-8 flex flex-col gap-2', full && showStats ? 'left-3 items-start' : 'right-3 items-end')}>
-        <div className="rounded-xl bg-white/95 p-2.5 shadow-lift ring-1 ring-ink-100">
-          <p className="mb-1.5 text-[9.5px] font-bold uppercase tracking-[0.16em] text-ink-400">Assembly constituencies</p>
-          <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-            {data.constituencies.map((c) => (
-              <span key={c.id} className="flex items-center gap-1.5 text-[10.5px] font-medium text-ink-700">
-                <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: acColors[c.id] }} />
-                {c.name}
-              </span>
+      <div className={cx('absolute bottom-10 flex flex-col gap-2', full && showStats ? 'left-3 items-start' : 'right-3 items-end')}>
+        <div className="rounded-xl bg-white/55 p-2 shadow-lift ring-1 ring-white/60 backdrop-blur-md">
+          <p className="mb-1.5 px-1 text-[9.5px] font-bold uppercase tracking-[0.16em] text-ink-700">Selection granularity</p>
+          <div className="flex gap-1">
+            {([['mandal', 'Mandal', 'Pick whole mandals only'], ['village', 'Village', 'Pick individual villages only'], ['mixed', 'Mixed', 'Whole mandals plus extra villages']] as const).map(([v, l, t]) => (
+              <button key={v} title={t} onClick={() => p.onMode(v)} className={cx('rounded-lg px-3 py-1.5 text-[12px] font-bold transition', p.mode === v ? 'bg-ink-900 text-white shadow' : 'bg-white/60 text-ink-800 hover:bg-white/90')}>{l}</button>
             ))}
           </div>
-          <div className="mt-2 flex gap-3 border-t border-ink-100 pt-1.5 text-[10.5px] text-ink-600">
+          {p.mode === 'mixed' ? (
+            <div className="mt-1 flex gap-1">
+              {([['mandals', `Whole mandals (${p.ws.mandals.length})`], ['villages', `Add villages (${p.ws.extra.length})`]] as const).map(([v, l]) => (
+                <button key={v} onClick={() => p.onMixedTab(v)} className={cx('rounded-md px-2 py-1 text-[11px] font-semibold transition', p.mixedTab === v ? 'bg-gold-500 text-ink-950' : 'bg-white/50 text-ink-800 hover:bg-white/90')}>{l}</button>
+              ))}
+            </div>
+          ) : null}
+          <div className="mt-2 flex gap-3 border-t border-ink-900/10 px-1 pt-1.5 text-[10.5px] font-medium text-ink-800">
             <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-gold-500/70" />Workspace</span>
             <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-slate-500/50" />Excluded</span>
-            <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-amber-500" />Split mandal</span>
           </div>
         </div>
       </div>

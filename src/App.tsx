@@ -209,6 +209,7 @@ export default function App() {
               layers={layers} basemap={basemap} onBasemap={setBasemap}
               onMandalClick={toggleMandal} onVillageClick={toggleVillage}
               scopeKicker={scope.eyebrow} scopeName={scope.title} stats={agg}
+              mode={mode} onMode={setMode} mixedTab={mixedTab} onMixedTab={setMixedTab}
             />
           </div>
           <Inspector
