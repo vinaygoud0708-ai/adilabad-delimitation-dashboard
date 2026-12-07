@@ -127,8 +127,17 @@ async function addGoogleSatellite(map: maplibregl.Map): Promise<boolean> {
     map.addLayer({ id: 'google', type: 'raster', source: 'google', layout: { visibility: 'none' } }, 'satellite')
     return true
   } catch (e) {
-    console.warn('Google satellite unavailable', e)
-    return false
+    // Fallback for keys without Map Tiles API: the classic satellite tile endpoint
+    console.warn('Google Map Tiles session unavailable, using classic tiles', e)
+    map.addSource('google', {
+      type: 'raster',
+      tiles: [0, 1, 2, 3].map((n) => `https://mt${n}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}&scale=2&key=${GOOGLE_KEY}`),
+      tileSize: 256,
+      maxzoom: 20,
+      attribution: 'Imagery © Google',
+    })
+    map.addLayer({ id: 'google', type: 'raster', source: 'google', layout: { visibility: 'none' } }, 'satellite')
+    return true
   }
 }
 
