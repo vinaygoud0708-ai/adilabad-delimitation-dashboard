@@ -22,8 +22,9 @@ jobs:
       - run: npm ci
       - run: npm run build
         env:
-          # Optional: add a referrer-restricted key as a repo secret to enable the Google Satellite basemap.
-          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
+          # Browser key for the Google Satellite basemap (public in the page by design; restrict it by website in Google Cloud).
+          # A repo secret of the same name overrides it.
+          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY || 'AIzaSyDVGkvXAnAeAKXVVXxRRYTfc4CXYVVNGbI' }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
