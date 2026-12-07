@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Check, Download, Eraser, Layers, Minus, Plus, Search } from 'lucide-react'
 import type { LayerKey, LayerVisibility, MixedTab, SelectionMode, Village, Workspace } from '../types'
-import { acColors, data, mandalById } from '../lib/data'
+import { acColors, data, mandalById, mandalParts, partsOn } from '../lib/data'
 import { cx, fmt } from '../lib/format'
 import { Badge, Card, SectionLabel, Segmented } from './ui'
 
@@ -21,6 +21,7 @@ interface Props {
   ws: Workspace
   wsIds: Set<string>
   onToggleMandal: (id: string) => void
+  onTogglePart: (id: string) => void
   onToggleVillage: (id: string) => void
   onSelectMandals: (ids: string[]) => void
   onClear: () => void
@@ -172,10 +173,12 @@ export function FilterPanel(p: Props) {
           {showMandalList
             ? mandalList.map((m) => {
                 const on = selectedM.has(m.id)
+                const parts = mandalParts.get(m.id)
+                const pOn = partsOn(p.ws, m.id)
                 return (
                   <li key={m.id}>
                     <button onClick={() => p.onToggleMandal(m.id)} className={cx('flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition', on ? 'bg-gold-500/15' : 'hover:bg-ink-50')}>
-                      <span className={cx('grid h-4 w-4 shrink-0 place-items-center rounded border', on ? 'border-gold-500 bg-gold-500 text-ink-950' : 'border-ink-300 bg-white')}>{on ? <Check className="h-3 w-3" strokeWidth={3} /> : null}</span>
+                      <span className={cx('grid h-4 w-4 shrink-0 place-items-center rounded border', on ? 'border-gold-500 bg-gold-500 text-ink-950' : 'border-ink-300 bg-white')}>{on ? (pOn && !pOn.every(Boolean) ? <Minus className="h-3 w-3" strokeWidth={3} /> : <Check className="h-3 w-3" strokeWidth={3} />) : null}</span>
                       <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: acColors[m.acId] }} />
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink-800">
@@ -186,6 +189,19 @@ export function FilterPanel(p: Props) {
                       </span>
                       <span className="text-[11px] font-semibold tabular-nums text-ink-500">{fmt(m.population)}</span>
                     </button>
+                    {parts ? (
+                      <div className="ml-[34px] mt-0.5 flex flex-wrap gap-1 pb-1">
+                        {parts.map((pt, i) => {
+                          const po = pOn ? pOn[i] : false
+                          return (
+                            <button key={pt.id} onClick={() => p.onTogglePart(pt.id)} title={`${pt.villageIds.length} villages · ${fmt(pt.population)} people`}
+                              className={cx('rounded-md border px-1.5 py-0.5 text-[10.5px] font-semibold transition', po ? 'border-gold-500 bg-gold-500/20 text-ink-900' : 'border-ink-200 text-ink-500 hover:bg-ink-50')}>
+                              {pt.label} · {fmt(pt.population)}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    ) : null}
                   </li>
                 )
               })

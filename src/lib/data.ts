@@ -5,7 +5,8 @@ import rawVillagesGeo from '../data/villages.geojson?raw'
 import rawMandalsGeo from '../data/mandals.geojson?raw'
 import rawAcGeo from '../data/constituencies.geojson?raw'
 import rawDistrictGeo from '../data/districts.geojson?raw'
-import type { Constituency, DataIssue, Dataset, Mandal, Village } from '../types'
+import rawParts from '../data/mandal-parts.json'
+import type { Constituency, DataIssue, Dataset, Mandal, Village, Workspace } from '../types'
 
 export const data = rawData as unknown as Dataset
 export const issues = rawIssues as unknown as DataIssue[]
@@ -25,6 +26,38 @@ for (const v of data.villages) {
   villagesByMandal.set(v.mandalId, list)
 }
 for (const list of villagesByMandal.values()) list.sort((a, b) => a.name.localeCompare(b.name))
+
+/** Map-only pieces of mandals that are split in two on the ground (e.g. Nirmal Rural around Nirmal town). Mandal list and totals are unchanged. */
+export interface MandalPart {
+  id: string
+  mandalId: string
+  label: string
+  villageIds: string[]
+  population: number
+  labelPoint: [number, number]
+  bbox: [number, number, number, number]
+}
+const partsRaw = rawParts as unknown as Record<string, Array<MandalPart & { geometry: GeoJSON.Polygon }>>
+export const mandalParts = new Map<string, MandalPart[]>(Object.entries(partsRaw).map(([k, v]) => [k, v.map(({ geometry: _g, ...rest }) => rest)]))
+export const partById = new Map<string, MandalPart>([...mandalParts.values()].flat().map((p) => [p.id, p]))
+export const partsGeo: FeatureCollection = {
+  type: 'FeatureCollection',
+  features: Object.values(partsRaw).flat().map((p) => ({ type: 'Feature', properties: { id: p.id, m: p.mandalId }, geometry: p.geometry })),
+}
+/** Which parts of a split mandal are in the workspace (selected mandal minus fully excluded parts). */
+export function partsOn(ws: Workspace, mandalId: string): boolean[] | null {
+  const parts = mandalParts.get(mandalId)
+  if (!parts || !ws.mandals.includes(mandalId)) return null
+  const ex = new Set(ws.excluded)
+  return parts.map((p) => !p.villageIds.every((id) => ex.has(id)))
+}
+/** Display name of a selected mandal, naming the part when only one part is in. */
+export function wsMandalName(ws: Workspace, mandalId: string): string {
+  const m = mandalById.get(mandalId)!
+  const on = partsOn(ws, mandalId)
+  if (on && on.filter(Boolean).length === 1) return `${m.name} ${mandalParts.get(mandalId)![on.indexOf(true)].label}`
+  return m.name
+}
 
 export const acColors: Record<string, string> = {
   sirpur: '#2563eb',

@@ -30,6 +30,7 @@ export ADILABAD_RAW="/path/to/Adilabad&Nirmal all files"
 python3 scripts/eci.py      # parses the ECI 2023 Form-21 PDF -> scripts/eci2023.json
 python3 scripts/build.py    # writes src/data/*.json|geojson and the issue list
 python3 scripts/report.py   # writes DATA-AUDIT.md and data-errors.csv
+python3 scripts/parts.py    # splits two-piece mandals (Nirmal Rural) into map-selectable parts
 ```
 
 Rules the build follows:

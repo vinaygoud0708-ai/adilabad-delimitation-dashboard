@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import { Info } from 'lucide-react'
 import type { BasemapMode, DataTabKey, LayerKey, LayerVisibility, MixedTab, SelectionMode, Village, Workspace } from './types'
-import { acById, data, issues, mandalById, villageById, villagesByMandal } from './lib/data'
+import { acById, data, issues, mandalById, villageById, villagesByMandal, mandalParts, partById, partsOn, wsMandalName } from './lib/data'
 import { aggregate, resolveWorkspace } from './lib/aggregate'
 import { downloadCsv } from './lib/csv'
 import type { CsvColumn } from './lib/csv'
@@ -83,6 +83,27 @@ export default function App() {
       return { mandals: [...w.mandals, id], excluded: w.excluded, extra: w.extra.filter((x) => villageById.get(x)?.mandalId !== id) }
     })
   }, [])
+  const togglePart = useCallback((partId: string) => {
+    const part = partById.get(partId)
+    if (!part) return
+    const mid = part.mandalId
+    const siblings = mandalParts.get(mid)!
+    setWs((w) => {
+      const inM = new Set((villagesByMandal.get(mid) ?? []).map((v) => v.id))
+      if (!w.mandals.includes(mid)) {
+        const others = siblings.filter((p) => p.id !== partId).flatMap((p) => p.villageIds)
+        return { mandals: [...w.mandals, mid], excluded: [...w.excluded.filter((x) => !inM.has(x)), ...others], extra: w.extra.filter((x) => !inM.has(x)) }
+      }
+      const ex = new Set(w.excluded)
+      const on = part.villageIds.some((id) => !ex.has(id))
+      if (on) part.villageIds.forEach((id) => ex.add(id))
+      else part.villageIds.forEach((id) => ex.delete(id))
+      if ([...inM].every((id) => ex.has(id))) {
+        return { mandals: w.mandals.filter((m) => m !== mid), excluded: w.excluded.filter((x) => !inM.has(x)), extra: w.extra }
+      }
+      return { ...w, excluded: [...ex] }
+    })
+  }, [])
   const toggleVillage = useCallback((id: string) => {
     const v = villageById.get(id)
     if (!v) return
@@ -108,8 +129,10 @@ export default function App() {
     if (wsList.length) {
       kind = 'workspace'
       villages = wsList.map((id) => villageById.get(id)!)
-      title = ws.mandals.length && !ws.extra.length && !ws.excluded.length && ws.mandals.length <= 3
-        ? ws.mandals.map((m) => mandalById.get(m)!.name).join(' + ')
+      const partEx = new Set(ws.mandals.flatMap((m) => (mandalParts.get(m) ?? []).filter((_, i) => partsOn(ws, m)?.[i] === false).flatMap((p) => p.villageIds)))
+      const onlyPartExclusions = ws.excluded.every((x) => partEx.has(x))
+      title = ws.mandals.length && !ws.extra.length && onlyPartExclusions && ws.mandals.length <= 3
+        ? ws.mandals.map((m) => wsMandalName(ws, m)).join(' + ')
         : `Custom workspace · ${wsList.length} village${wsList.length === 1 ? "" : "s"}`
       eyebrow = 'Workspace sandbox'
     } else if (mandalId !== 'all') {
@@ -195,7 +218,7 @@ export default function App() {
             onDistrict={onDistrict} onAc={onAc} onMandal={setMandalId}
             mode={mode} onMode={setMode} mixedTab={mixedTab} onMixedTab={setMixedTab}
             ws={ws} wsIds={wsIds}
-            onToggleMandal={toggleMandal} onToggleVillage={toggleVillage} onSelectMandals={selectMandals} onClear={clearWs}
+            onToggleMandal={toggleMandal} onTogglePart={togglePart} onToggleVillage={toggleVillage} onSelectMandals={selectMandals} onClear={clearWs}
             layers={layers} onLayer={(k: LayerKey, v: boolean) => setLayers((l) => ({ ...l, [k]: v }))}
             exportLabel={`Export ${scope.villages.length.toLocaleString('en-IN')} ${scope.kind === 'workspace' ? 'workspace' : scope.kind} villages`}
             onExport={exportScope}
@@ -207,7 +230,7 @@ export default function App() {
               focusKey={`${district}|${acId}|${mandalId}|${locateNonce}`}
               highlightMandal={mandalId} highlightAc={acId}
               layers={layers} basemap={basemap} onBasemap={setBasemap}
-              onMandalClick={toggleMandal} onVillageClick={toggleVillage}
+              onMandalClick={toggleMandal} onPartClick={togglePart} onVillageClick={toggleVillage}
               scopeKicker={scope.eyebrow} scopeName={scope.title} stats={agg}
               mode={mode} onMode={setMode} mixedTab={mixedTab} onMixedTab={setMixedTab}
             />

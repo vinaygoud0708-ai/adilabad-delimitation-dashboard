@@ -4,7 +4,7 @@ import type { ExpressionSpecification, StyleSpecification } from 'maplibre-gl'
 import { BarChart3, Crosshair, Maximize2, Minimize2 } from 'lucide-react'
 import type { Aggregate } from '../lib/aggregate'
 import type { BasemapMode, LayerVisibility, MixedTab, SelectionMode, Workspace } from '../types'
-import { acColors, acGeo, acTints, data, districtGeo, mandalById, mandalsGeo, regionBounds, villageById, villagesGeo } from '../lib/data'
+import { acColors, acGeo, acTints, data, districtGeo, mandalById, mandalParts, mandalsGeo, partById, partsGeo, partsOn, regionBounds, villageById, villagesGeo } from '../lib/data'
 import { cx, fmt, pct } from '../lib/format'
 
 const GOOGLE_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY
@@ -22,6 +22,7 @@ interface Props {
   basemap: BasemapMode
   onBasemap: (b: BasemapMode) => void
   onMandalClick: (id: string) => void
+  onPartClick: (id: string) => void
   onVillageClick: (id: string) => void
   scopeKicker: string
   scopeName: string
@@ -177,6 +178,7 @@ export function MapView(p: Props) {
       map.addSource('villages', { type: 'geojson', data: villagesGeo, promoteId: 'id' })
       map.addSource('acs', { type: 'geojson', data: acGeo, promoteId: 'id' })
       map.addSource('district', { type: 'geojson', data: districtGeo })
+      map.addSource('parts', { type: 'geojson', data: partsGeo, promoteId: 'id' })
       map.addLayer({
         id: 'mandal-fill', type: 'fill', source: 'mandals',
         paint: {
@@ -197,6 +199,8 @@ export function MapView(p: Props) {
       })
       map.addLayer({ id: 'village-hover', type: 'line', source: 'villages', paint: { 'line-color': '#0b1220', 'line-width': ['case', ['boolean', ['feature-state', 'hover'], false], 2, 0] } })
       map.addLayer({ id: 'mandal-line', type: 'line', source: 'mandals', paint: { 'line-color': '#1e293b', 'line-width': 2.6, 'line-opacity': 0.55 } })
+      map.addLayer({ id: 'part-fill', type: 'fill', source: 'parts', paint: { 'fill-color': '#000000', 'fill-opacity': 0 } })
+      map.addLayer({ id: 'part-sel', type: 'line', source: 'parts', paint: { 'line-color': '#b8860b', 'line-width': ['case', ['boolean', ['feature-state', 'sel'], false], 3.6, 0] } })
       map.addLayer({ id: 'mandal-sel', type: 'line', source: 'mandals', paint: { 'line-color': '#b8860b', 'line-width': ['case', ['boolean', ['feature-state', 'sel'], false], 3.6, 0] } })
       map.addLayer({ id: 'ac-line', type: 'line', source: 'acs', paint: { 'line-color': acColorExpr('id', acColors), 'line-width': ['case', ['boolean', ['feature-state', 'hl'], false], 4.5, 2.6], 'line-dasharray': [3, 1.5] } })
       map.addLayer({ id: 'district-line', type: 'line', source: 'district', paint: { 'line-color': '#0b1220', 'line-width': 3.2 } })
@@ -214,8 +218,18 @@ export function MapView(p: Props) {
         el.innerHTML = `<span class="map-label__dot" style="background:${acColors[c.id]}"></span>${c.name}`
         markers.current.ac.push(new maplibregl.Marker({ element: el }).setLngLat(c.labelPoint).addTo(map))
       }
+      for (const [mid, parts] of mandalParts) {
+        const m = mandalById.get(mid)!
+        for (const part of parts) {
+          const el = document.createElement('div')
+          el.className = 'map-label map-label--mandal'
+          el.dataset.id = part.id
+          el.textContent = `${m.name} ${part.id.slice(-1)}`
+          markers.current.mandal.push(new maplibregl.Marker({ element: el }).setLngLat(part.labelPoint).addTo(map))
+        }
+      }
       for (const m of data.mandals) {
-        if (!m.labelPoint) continue
+        if (!m.labelPoint || mandalParts.has(m.id)) continue
         const el = document.createElement('div')
         el.className = 'map-label map-label--mandal'
         el.dataset.id = m.id
@@ -232,9 +246,10 @@ export function MapView(p: Props) {
 
       let hovered: string | null = null
       map.on('mousemove', (e) => {
-        const f = map.queryRenderedFeatures(e.point, { layers: ['village-fill', 'mandal-fill'] })
+        const f = map.queryRenderedFeatures(e.point, { layers: ['village-fill', 'part-fill', 'mandal-fill'] })
         const vf = f.find((x) => x.layer.id === 'village-fill')
         const mf = f.find((x) => x.layer.id === 'mandal-fill')
+        const pf = f.find((x) => x.layer.id === 'part-fill')
         const pr = propsRef.current
         if (hovered) map.setFeatureState({ source: 'villages', id: hovered }, { hover: false })
         hovered = null
@@ -258,6 +273,16 @@ export function MapView(p: Props) {
             lines.push(`Roll: Hindu ${pct((r.hindu / tot) * 100)} · Muslim ${pct((r.muslim / tot) * 100)} · ${fmt(v.casteProfile.records)} electors`)
           }
           setHover({ x: e.point.x, y: e.point.y, html: { kicker: 'Village', title: v.name, lines, status } })
+        } else if (pf && pr.clickTarget === 'mandal') {
+          const part = partById.get(String(pf.properties.id))!
+          const m = mandalById.get(part.mandalId)!
+          const idx = mandalParts.get(m.id)!.findIndex((x) => x.id === part.id)
+          const on = partsOn(pr.ws, m.id)?.[idx] ?? false
+          setHover({ x: e.point.x, y: e.point.y, html: {
+            kicker: 'Mandal part · map selection only', title: `${m.name} ${part.label}`,
+            lines: [`${m.district} · ${part.villageIds.length} of ${m.villageCount} villages`, `Population ${fmt(part.population)} of ${fmt(m.population)} in the mandal`],
+            status: on ? 'Selected · click to remove this part' : 'Click to select this part',
+          } })
         } else if (mf) {
           const m = mandalById.get(String(mf.properties.id))
           if (!m) return
@@ -273,6 +298,10 @@ export function MapView(p: Props) {
       map.on('mouseout', () => setHover(null))
       map.on('click', (e) => {
         const pr = propsRef.current
+        if (pr.clickTarget === 'mandal') {
+          const pf = map.queryRenderedFeatures(e.point, { layers: ['part-fill'] })
+          if (pf.length) { pr.onPartClick(String(pf[0].properties.id)); return }
+        }
         const f = map.queryRenderedFeatures(e.point, { layers: pr.clickTarget === 'village' ? ['village-fill'] : ['mandal-fill'] })
         if (!f.length) return
         const id = String(f[0].properties.id)
@@ -293,16 +322,30 @@ export function MapView(p: Props) {
     const next = new Map<string, string>()
     const sel = new Set(p.ws.mandals)
     const ex = new Set(p.ws.excluded)
+    // villages of a whole part left out are not shown as "excluded"
+    const partOff = new Set<string>()
+    const partSel = new Set<string>()
+    const wholeSel = new Set(sel)
+    for (const [mid, parts] of mandalParts) {
+      const on = partsOn(p.ws, mid)
+      if (!on || on.every(Boolean)) continue
+      wholeSel.delete(mid)
+      parts.forEach((pt, i) => (on[i] ? partSel.add(pt.id) : pt.villageIds.forEach((v) => partOff.add(v))))
+    }
     for (const id of p.wsIds) next.set(id, sel.has(villageById.get(id)!.mandalId) ? 'ws' : 'add')
-    for (const id of ex) if (sel.has(villageById.get(id)?.mandalId ?? '')) next.set(id, 'ex')
+    for (const id of ex) if (sel.has(villageById.get(id)?.mandalId ?? '') && !partOff.has(id)) next.set(id, 'ex')
     const prev = prevState.current.v
     for (const id of prev.keys()) if (!next.has(id)) map.setFeatureState({ source: 'villages', id }, { st: 'none' })
     for (const [id, s] of next) if (prev.get(id) !== s) map.setFeatureState({ source: 'villages', id }, { st: s })
     prevState.current.v = next
-    for (const id of prevState.current.m) if (!sel.has(id)) map.setFeatureState({ source: 'mandals', id }, { sel: false })
-    for (const id of sel) map.setFeatureState({ source: 'mandals', id }, { sel: true })
-    prevState.current.m = sel
-    for (const mk of markers.current.mandal) mk.getElement().classList.toggle('map-label--selected', sel.has(mk.getElement().dataset.id ?? ''))
+    for (const id of prevState.current.m) if (!wholeSel.has(id)) map.setFeatureState({ source: 'mandals', id }, { sel: false })
+    for (const id of wholeSel) map.setFeatureState({ source: 'mandals', id }, { sel: true })
+    prevState.current.m = wholeSel
+    for (const pt of partById.values()) map.setFeatureState({ source: 'parts', id: pt.id }, { sel: partSel.has(pt.id) || wholeSel.has(pt.mandalId) })
+    for (const mk of markers.current.mandal) {
+      const id = mk.getElement().dataset.id ?? ''
+      mk.getElement().classList.toggle('map-label--selected', wholeSel.has(id) || partSel.has(id) || wholeSel.has(partById.get(id)?.mandalId ?? ''))
+    }
   }, [p.ws, p.wsIds, ready])
 
   // highlight from filters
