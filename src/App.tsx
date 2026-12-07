@@ -208,7 +208,7 @@ export default function App() {
               highlightMandal={mandalId} highlightAc={acId}
               layers={layers} basemap={basemap} onBasemap={setBasemap}
               onMandalClick={toggleMandal} onVillageClick={toggleVillage}
-              scopeKicker={scope.eyebrow} scopeName={scope.title}
+              scopeKicker={scope.eyebrow} scopeName={scope.title} stats={agg}
             />
           </div>
           <Inspector

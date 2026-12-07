@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import maplibregl from 'maplibre-gl'
 import type { ExpressionSpecification, StyleSpecification } from 'maplibre-gl'
-import { Crosshair, Maximize2, Minimize2 } from 'lucide-react'
+import { BarChart3, Crosshair, Maximize2, Minimize2 } from 'lucide-react'
+import type { Aggregate } from '../lib/aggregate'
 import type { BasemapMode, LayerVisibility, Workspace } from '../types'
 import { acColors, acGeo, acTints, data, districtGeo, mandalById, mandalsGeo, regionBounds, villageById, villagesGeo } from '../lib/data'
 import { cx, fmt, pct } from '../lib/format'
@@ -24,6 +25,7 @@ interface Props {
   onVillageClick: (id: string) => void
   scopeKicker: string
   scopeName: string
+  stats: Aggregate
 }
 
 const acColorExpr = (prop: string, table: Record<string, string>, fallback = '#94a3b8'): ExpressionSpecification =>
@@ -354,8 +356,28 @@ export function MapView(p: Props) {
       if (!v?.bbox) continue
       b = b ? [Math.min(b[0], v.bbox[0]), Math.min(b[1], v.bbox[1]), Math.max(b[2], v.bbox[2]), Math.max(b[3], v.bbox[3])] : [...v.bbox]
     }
-    map.fitBounds(b ?? p.focusBounds ?? regionBounds, { padding: 50, duration: 700 })
+    const w = box.current?.clientWidth ?? 1200
+    const padding = full && showStats ? { top: 70, bottom: 40, left: 40, right: Math.min(400, w * 0.42) + 30 } : 50
+    map.fitBounds(b ?? p.focusBounds ?? regionBounds, { padding, duration: 700 })
   }
+
+  const shell = useRef<HTMLDivElement>(null)
+  const [showStats, setShowStats] = useState(true)
+  const toggleFull = () => {
+    const el = shell.current
+    if (!full) {
+      setFull(true)
+      el?.requestFullscreen?.().catch(() => undefined)
+    } else {
+      setFull(false)
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined)
+    }
+  }
+  useEffect(() => {
+    const onFs = () => { if (!document.fullscreenElement) setFull(false) }
+    document.addEventListener('fullscreenchange', onFs)
+    return () => document.removeEventListener('fullscreenchange', onFs)
+  }, [])
 
   useEffect(() => {
     const map = mapRef.current
@@ -363,17 +385,17 @@ export function MapView(p: Props) {
     const t = setTimeout(() => {
       map.resize()
       if (full) fitSelection()
-    }, 60)
+    }, 150)
     document.body.style.overflow = full ? 'hidden' : ''
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setFull(false)
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.fullscreenElement) setFull(false) }
     window.addEventListener('keydown', onKey)
     return () => { clearTimeout(t); window.removeEventListener('keydown', onKey) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [full])
+  }, [full, showStats])
 
   const btn = 'flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] font-semibold transition'
   return (
-    <div className={cx('relative overflow-hidden border border-ink-100 bg-white shadow-card', full ? 'fixed inset-0 z-50 rounded-none' : 'h-[560px] rounded-2xl xl:sticky xl:top-4 xl:h-[calc(100vh-2rem)] xl:max-h-[920px]')}>
+    <div ref={shell} className={cx('overflow-hidden border border-ink-100 bg-white shadow-card', full ? 'fixed inset-0 z-[60] h-screen w-screen rounded-none' : 'relative h-[560px] rounded-2xl xl:sticky xl:top-4 xl:h-[calc(100vh-2rem)] xl:max-h-[920px]')}>
       <div ref={box} className="absolute inset-0" />
       <div className="pointer-events-none absolute left-3 top-3 flex max-w-[70%] flex-col gap-2">
         <div className="pointer-events-auto rounded-xl bg-white/95 px-3 py-2 shadow-lift ring-1 ring-ink-100 backdrop-blur">
@@ -389,7 +411,7 @@ export function MapView(p: Props) {
           ))}
         </div>
       </div>
-      <div className="absolute bottom-8 right-3 flex flex-col items-end gap-2">
+      <div className={cx('absolute bottom-8 flex flex-col gap-2', full && showStats ? 'left-3 items-start' : 'right-3 items-end')}>
         <div className="rounded-xl bg-white/95 p-2.5 shadow-lift ring-1 ring-ink-100">
           <p className="mb-1.5 text-[9.5px] font-bold uppercase tracking-[0.16em] text-ink-400">Assembly constituencies</p>
           <div className="grid grid-cols-2 gap-x-3 gap-y-1">
@@ -411,10 +433,16 @@ export function MapView(p: Props) {
         <button onClick={fitSelection} className={cx(btn, 'bg-white/95 text-ink-700 shadow-lift ring-1 ring-ink-100 hover:bg-white')}>
           <Crosshair className="h-3.5 w-3.5" /> Fit to selection
         </button>
-        <button onClick={() => setFull((f) => !f)} className={cx(btn, 'bg-ink-900 text-white shadow-lift hover:bg-ink-800')}>
+        {full ? (
+          <button onClick={() => setShowStats((v) => !v)} className={cx(btn, 'bg-white/95 text-ink-700 shadow-lift ring-1 ring-ink-100 hover:bg-white')}>
+            <BarChart3 className="h-3.5 w-3.5" /> {showStats ? 'Hide figures' : 'Show figures'}
+          </button>
+        ) : null}
+        <button onClick={toggleFull} className={cx(btn, 'bg-ink-900 text-white shadow-lift hover:bg-ink-800')}>
           {full ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />} {full ? 'Exit full screen' : 'Full screen'}
         </button>
       </div>
+      {full && showStats ? <StatsOverlay a={p.stats} kicker={p.scopeKicker} name={p.scopeName} /> : null}
       {hover ? (
         <div className="pointer-events-none absolute z-10 w-[260px] rounded-xl bg-ink-950/95 px-3 py-2.5 text-white shadow-lift" style={{ left: Math.min(hover.x + 14, (box.current?.clientWidth ?? 600) - 270), top: Math.max(hover.y - 10, 8) }}>
           <p className="text-[9.5px] font-bold uppercase tracking-[0.16em] text-gold-300">{hover.html.kicker}</p>
@@ -425,6 +453,45 @@ export function MapView(p: Props) {
           {hover.html.status ? <p className="mt-1.5 border-t border-white/10 pt-1.5 text-[11px] font-semibold text-gold-300">{hover.html.status}</p> : null}
         </div>
       ) : null}
+    </div>
+  )
+}
+
+function StatsOverlay({ a, kicker, name }: { a: Aggregate; kicker: string; name: string }) {
+  const rows: Array<{ label: string; value: string; pct?: string; note?: string; color: string }> = [
+    { label: 'Scheduled Castes', value: fmt(a.sc), pct: pct(a.scPct), color: '#60a5fa' },
+    { label: 'Scheduled Tribes', value: fmt(a.st), pct: pct(a.stPct), color: '#34d399' },
+    { label: 'Urban population', value: fmt(a.urban), pct: pct(a.urbanPct), color: '#c4b5fd' },
+  ]
+  const rollMuslim = a.caste && a.caste.records > 0 ? (a.caste.religion.muslim / a.caste.records) * 100 : null
+  rows.push(
+    a.muslim !== null
+      ? { label: 'Muslims', value: fmt(a.muslim), pct: pct(a.muslimPct ?? 0), color: '#4ade80' }
+      : { label: 'Muslims', value: 'Not available', note: rollMuslim !== null ? `Census gives Muslims only by whole tahsil. Voter roll: ${pct(rollMuslim)} of electors` : 'Census gives Muslims only by whole tahsil', color: '#4ade80' },
+  )
+  return (
+    <div className="pointer-events-none absolute bottom-8 right-3 top-16 z-10 flex w-[min(380px,42vw)] flex-col justify-center">
+      <div className="pointer-events-auto rounded-2xl bg-ink-950/60 p-5 text-white shadow-2xl ring-1 ring-white/15 backdrop-blur-md">
+        <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-gold-300">{kicker}</p>
+        <p className="mt-0.5 font-display text-[22px] font-extrabold leading-tight [text-shadow:0_1px_3px_rgba(0,0,0,.6)]">{name}</p>
+        <p className="mt-1 text-[12px] text-white/70">{fmt(a.ids.length)} villages · {a.mandalIds.length} mandal{a.mandalIds.length === 1 ? '' : 's'} · Census 2011</p>
+        <div className="mt-4 border-t border-white/15 pt-4">
+          <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-white/70">Total population</p>
+          <p className="font-display text-[40px] font-extrabold leading-none tabular-nums [text-shadow:0_2px_6px_rgba(0,0,0,.55)]">{fmt(a.population)}</p>
+        </div>
+        <div className="mt-4 space-y-3">
+          {rows.map((r) => (
+            <div key={r.label} className="border-t border-white/10 pt-3">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="flex items-center gap-2 text-[14px] font-semibold text-white/90"><span className="h-3 w-3 rounded-sm" style={{ backgroundColor: r.color }} />{r.label}</span>
+                {r.pct ? <span className="font-display text-[22px] font-extrabold tabular-nums" style={{ color: r.color }}>{r.pct}</span> : null}
+              </div>
+              <p className={cx('font-display font-bold tabular-nums [text-shadow:0_1px_4px_rgba(0,0,0,.5)]', r.pct ? 'text-[24px]' : 'text-[18px] text-white/80')}>{r.value}</p>
+              {r.note ? <p className="text-[11.5px] leading-4 text-white/65">{r.note}</p> : null}
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   )
 }
