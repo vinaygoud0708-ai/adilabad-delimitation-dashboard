@@ -8,7 +8,11 @@ from shapely.geometry import shape, Polygon, mapping
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, '..', 'src', 'data')
 # mandal id -> labels for its polygon pieces, ordered west to east
-SPLIT = {'nirmal-rural': ['Part A (West)', 'Part B (East)']}
+SPLIT = {
+    'nirmal-rural': ['Part A (West)', 'Part B (East)'],
+    'khanapur': ['Part A (West)', 'Part B (East)'],
+    'mavala': ['Part A (West)', 'Part B (East)'],
+}
 
 mandals = {f['properties']['id']: f for f in json.load(open(os.path.join(DATA, 'mandals.geojson')))['features']}
 villages = json.load(open(os.path.join(DATA, 'villages.geojson')))['features']
