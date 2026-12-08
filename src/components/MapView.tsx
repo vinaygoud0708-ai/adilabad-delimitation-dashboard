@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import maplibregl from 'maplibre-gl'
 import type { ExpressionSpecification, StyleSpecification } from 'maplibre-gl'
-import { BarChart3, Crosshair, Maximize2, Minimize2 } from 'lucide-react'
+import { BarChart3, Brush, Crosshair, Maximize2, Minimize2 } from 'lucide-react'
+import type { PaintLevel, PaintState, PaintTool } from '../lib/paint'
+import type { ExportLabel } from '../lib/paintExport'
 import type { Aggregate } from '../lib/aggregate'
 import type { BasemapMode, LayerVisibility, MixedTab, SelectionMode, Workspace } from '../types'
-import { acColors, acGeo, acTints, data, districtGeo, mandalById, mandalParts, mandalsGeo, partById, partsGeo, partsOn, regionBounds, villageById, villagesGeo } from '../lib/data'
+import { acById, acColors, acGeo, acTints, data, districtGeo, mandalById, mandalParts, mandalsGeo, partById, partsGeo, partsOn, regionBounds, villageById, villagesGeo } from '../lib/data'
 import { cx, fmt, pct } from '../lib/format'
 
 const GOOGLE_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY
@@ -31,6 +34,16 @@ interface Props {
   onMode: (m: SelectionMode) => void
   mixedTab: MixedTab
   onMixedTab: (t: MixedTab) => void
+  paint: PaintState
+  paintOn: boolean
+  paintTool: PaintTool
+  paintLevel: PaintLevel
+  onPaintStart: () => void
+  onPaintKey: (key: string) => void
+  onTogglePaint: () => void
+  paintPanel: ReactNode
+  paintLegend: ReactNode
+  onMap?: (m: maplibregl.Map, labels: () => ExportLabel[]) => void
 }
 
 const acColorExpr = (prop: string, table: Record<string, string>, fallback = '#94a3b8'): ExpressionSpecification =>
@@ -159,6 +172,8 @@ export function MapView(p: Props) {
   const prevState = useRef<{ v: Map<string, string>; m: Set<string> }>({ v: new Map(), m: new Set() })
   const propsRef = useRef(p)
   propsRef.current = p
+  const endStrokeRef = useRef<() => void>(() => undefined)
+  const paintPrev = useRef<Record<string, Map<string, string>>>({ district: new Map(), acs: new Map(), mandals: new Map(), villages: new Map() })
 
   // init
   useEffect(() => {
@@ -169,15 +184,20 @@ export function MapView(p: Props) {
       fitBoundsOptions: { padding: 30 },
       attributionControl: { compact: true },
       maxZoom: 18,
+      canvasContextAttributes: { preserveDrawingBuffer: true },
     })
     mapRef.current = map
+    // visible HTML labels, so the PNG export can draw them
+    p.onMap?.(map, () => [...markers.current.ac, ...markers.current.mandal]
+      .filter((mk) => mk.getElement().style.display !== 'none')
+      .map((mk) => ({ at: mk.getLngLat().toArray() as [number, number], text: mk.getElement().textContent ?? '', bold: mk.getElement().classList.contains('map-label--ac') })))
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
     map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left')
     map.on('load', () => {
       map.addSource('mandals', { type: 'geojson', data: mandalsGeo, promoteId: 'id' })
       map.addSource('villages', { type: 'geojson', data: villagesGeo, promoteId: 'id' })
       map.addSource('acs', { type: 'geojson', data: acGeo, promoteId: 'id' })
-      map.addSource('district', { type: 'geojson', data: districtGeo })
+      map.addSource('district', { type: 'geojson', data: districtGeo, promoteId: 'name' })
       map.addSource('parts', { type: 'geojson', data: partsGeo, promoteId: 'id' })
       map.addLayer({
         id: 'mandal-fill', type: 'fill', source: 'mandals',
@@ -204,6 +224,17 @@ export function MapView(p: Props) {
       map.addLayer({ id: 'mandal-sel', type: 'line', source: 'mandals', paint: { 'line-color': '#b8860b', 'line-width': ['case', ['boolean', ['feature-state', 'sel'], false], 3.6, 0] } })
       map.addLayer({ id: 'ac-line', type: 'line', source: 'acs', paint: { 'line-color': acColorExpr('id', acColors), 'line-width': ['case', ['boolean', ['feature-state', 'hl'], false], 4.5, 2.6], 'line-dasharray': [3, 1.5] } })
       map.addLayer({ id: 'district-line', type: 'line', source: 'district', paint: { 'line-color': '#0b1220', 'line-width': 3.2 } })
+      // paint mode: invisible hit layers for whole ACs / districts, then colour layers (finer on top)
+      map.addLayer({ id: 'ac-fill', type: 'fill', source: 'acs', paint: { 'fill-color': '#000000', 'fill-opacity': 0 } }, 'mandal-line')
+      map.addLayer({ id: 'district-fill', type: 'fill', source: 'district', paint: { 'fill-color': '#000000', 'fill-opacity': 0 } }, 'mandal-line')
+      const hasPaint = ['to-boolean', ['coalesce', ['feature-state', 'pc'], '']] as unknown as ExpressionSpecification
+      const paintColor = ['coalesce', ['feature-state', 'pc'], '#000000'] as unknown as ExpressionSpecification
+      for (const [lvl, src] of [['district', 'district'], ['ac', 'acs'], ['mandal', 'mandals'], ['village', 'villages']] as const) {
+        map.addLayer({ id: `paint-${lvl}`, type: 'fill', source: src, paint: { 'fill-color': paintColor, 'fill-opacity': ['case', hasPaint, 0.7, 0] as unknown as ExpressionSpecification } }, 'mandal-line')
+      }
+      for (const [lvl, src] of [['district', 'district'], ['ac', 'acs'], ['mandal', 'mandals'], ['village', 'villages']] as const) {
+        map.addLayer({ id: `paint-${lvl}-line`, type: 'line', source: src, paint: { 'line-color': paintColor, 'line-width': ['case', hasPaint, 1.6, 0] as unknown as ExpressionSpecification } }, 'mandal-line')
+      }
       // overlays sit above the tinted fills but below boundary lines
       for (const id of OSM_ORDER) map.moveLayer(id, 'village-line')
       addGoogleSatellite(map).then((ok) => {
@@ -245,7 +276,59 @@ export function MapView(p: Props) {
       zoomLabels()
 
       let hovered: string | null = null
+      // ---- paint brush
+      const PAINT_LAYER = { district: 'district-fill', pc: 'ac-fill', ac: 'ac-fill', mandal: 'mandal-fill', village: 'village-fill' } as const
+      const paintKeyAt = (pt: maplibregl.PointLike): { key: string; name: string } | null => {
+        const t = propsRef.current.paintLevel
+        const f = map.queryRenderedFeatures(pt, { layers: [PAINT_LAYER[t]] })[0]
+        if (!f) return null
+        if (t === 'district') { const n = String(f.properties.name); return { key: `d:${n}`, name: `${n} district` } }
+        const id = String(f.properties.id)
+        if (t === 'pc') { const pc = acById.get(id)?.parliamentConstituency; return pc ? { key: `pc:${pc}`, name: `${pc} PC (ACs in this region)` } : null }
+        if (t === 'ac') return { key: `ac:${id}`, name: acById.get(id)?.name ?? id }
+        if (t === 'mandal') return { key: `m:${id}`, name: `${mandalById.get(id)?.name ?? id} mandal` }
+        return { key: `v:${id}`, name: villageById.get(id)?.name ?? id }
+      }
+      let painting = false
+      let stroke = new Set<string>()
+      const paintAt = (pt: maplibregl.PointLike) => {
+        const hit = paintKeyAt(pt)
+        if (!hit || stroke.has(hit.key)) return
+        stroke.add(hit.key)
+        propsRef.current.onPaintKey(hit.key)
+      }
+      const startStroke = (pt: maplibregl.PointLike) => {
+        painting = true
+        stroke = new Set()
+        propsRef.current.onPaintStart()
+        paintAt(pt)
+      }
+      map.on('mousedown', (e) => {
+        const pr = propsRef.current
+        if (pr.paintOn && pr.paintTool !== 'pan' && e.originalEvent.button === 0) startStroke(e.point)
+      })
+      map.on('touchstart', (e) => {
+        const pr = propsRef.current
+        if (pr.paintOn && pr.paintTool !== 'pan' && e.points.length === 1) startStroke(e.point)
+      })
+      map.on('touchmove', (e) => { if (painting) paintAt(e.point) })
+      const endStroke = () => { painting = false }
+      window.addEventListener('mouseup', endStroke)
+      endStrokeRef.current = endStroke
+      map.on('touchend', endStroke)
       map.on('mousemove', (e) => {
+        const pu = propsRef.current
+        if (pu.paintOn) {
+          if (hovered) { map.setFeatureState({ source: 'villages', id: hovered }, { hover: false }); hovered = null }
+          if (pu.paintTool === 'pan') { setHover(null); map.getCanvas().style.cursor = ''; return }
+          if (painting) paintAt(e.point)
+          const hit = paintKeyAt(e.point)
+          map.getCanvas().style.cursor = hit ? 'crosshair' : ''
+          if (!hit) { setHover(null); return }
+          const g = pu.paint.groups.find((x) => x.id === pu.paint.active)
+          setHover({ x: e.point.x, y: e.point.y, html: { kicker: pu.paintTool === 'eraser' ? 'Eraser' : `Paint · ${g?.name ?? ''}`, title: hit.name, lines: [], status: pu.paintTool === 'eraser' ? 'Click or drag to remove paint' : 'Click or drag to paint' } })
+          return
+        }
         const f = map.queryRenderedFeatures(e.point, { layers: ['village-fill', 'part-fill', 'mandal-fill'] })
         const vf = f.find((x) => x.layer.id === 'village-fill')
         const mf = f.find((x) => x.layer.id === 'mandal-fill')
@@ -298,6 +381,7 @@ export function MapView(p: Props) {
       map.on('mouseout', () => setHover(null))
       map.on('click', (e) => {
         const pr = propsRef.current
+        if (pr.paintOn) return
         if (pr.clickTarget === 'mandal') {
           const pf = map.queryRenderedFeatures(e.point, { layers: ['part-fill'] })
           if (pf.length) { pr.onPartClick(String(pf[0].properties.id)); return }
@@ -312,8 +396,51 @@ export function MapView(p: Props) {
       map.fitBounds(regionBounds, { padding: 30, duration: 0 })
       setReady(true)
     })
-    return () => map.remove()
+    return () => { window.removeEventListener('mouseup', endStrokeRef.current); map.remove() }
   }, [])
+
+  // paint: feature-state colours per level
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !ready) return
+    const color = new Map(p.paint.groups.map((g) => [g.id, g.hidden ? '' : g.color]))
+    const next: Record<string, Map<string, string>> = { district: new Map(), acs: new Map(), mandals: new Map(), villages: new Map() }
+    for (const [k, g] of Object.entries(p.paint.paints)) {
+      const i = k.indexOf(':')
+      const t = k.slice(0, i)
+      const id = k.slice(i + 1)
+      const c = color.get(g) ?? ''
+      if (t === 'd') next.district.set(id, c)
+      else if (t === 'ac') next.acs.set(id, c)
+      else if (t === 'm') next.mandals.set(id, c)
+      else if (t === 'v') next.villages.set(id, c)
+    }
+    for (const src of Object.keys(next)) {
+      const prev = paintPrev.current[src]
+      for (const id of prev.keys()) if (!next[src].has(id)) map.setFeatureState({ source: src, id }, { pc: null })
+      for (const [id, c] of next[src]) if (prev.get(id) !== c) map.setFeatureState({ source: src, id }, { pc: c || null })
+    }
+    paintPrev.current = next
+  }, [p.paint.paints, p.paint.groups, ready])
+
+  // paint: presentation style
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !ready) return
+    const st = p.paint.style
+    const hasPaint = ['to-boolean', ['coalesce', ['feature-state', 'pc'], '']]
+    for (const lvl of ['district', 'ac', 'mandal', 'village']) {
+      map.setPaintProperty(`paint-${lvl}`, 'fill-opacity', ['case', hasPaint, st.opacity, 0] as unknown as ExpressionSpecification)
+      map.setPaintProperty(`paint-${lvl}-line`, 'line-width', ['case', hasPaint, st.borders ? st.borderWidth : 0, 0] as unknown as ExpressionSpecification)
+    }
+  }, [p.paint.style, ready])
+
+  // paint: brush disables map dragging
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !ready) return
+    if (p.paintOn && p.paintTool !== 'pan') { map.dragPan.disable(); map.touchZoomRotate.disable() } else { map.dragPan.enable(); map.touchZoomRotate.enable() }
+  }, [p.paintOn, p.paintTool, ready])
 
   // feature states for selection
   useEffect(() => {
@@ -364,11 +491,11 @@ export function MapView(p: Props) {
     map.setLayoutProperty('mandal-fill', 'visibility', vis(p.layers.mandals))
     map.setLayoutProperty('mandal-line', 'visibility', vis(p.layers.mandals))
     map.setLayoutProperty('village-line', 'visibility', vis(p.layers.villages))
-    map.setLayoutProperty('ac-line', 'visibility', vis(p.layers.acBorders))
+    map.setLayoutProperty('ac-line', 'visibility', vis(p.layers.acBorders && !p.paint.style.hideAcLines))
     map.setLayoutProperty('district-line', 'visibility', vis(p.layers.districtBoundary))
     for (const [k, ids] of Object.entries(OSM_LAYERS)) for (const id of ids) map.setLayoutProperty(id, 'visibility', vis(p.layers[k as keyof typeof OSM_LAYERS]))
     map.fire('zoom')
-  }, [p.layers, ready])
+  }, [p.layers, p.paint.style.hideAcLines, ready])
 
   // basemap
   useEffect(() => {
@@ -379,12 +506,14 @@ export function MapView(p: Props) {
     if (map.getLayer('google')) map.setLayoutProperty('google', 'visibility', p.basemap === 'google' ? 'visible' : 'none')
     // keep imagery clear: lighter tints and white boundary lines over satellite
     const sat = p.basemap !== 'light'
-    map.setPaintProperty('mandal-fill', 'fill-opacity', ['case', ['boolean', ['feature-state', 'sel'], false], sat ? 0.04 : 0.12, ['boolean', ['feature-state', 'hl'], false], sat ? 0.3 : 0.5, sat ? 0.1 : 0.32])
+    // plain background while painting: tints go transparent but stay clickable
+    const plain = p.paint.style.plainBase && (p.paintOn || Object.keys(p.paint.paints).length > 0)
+    map.setPaintProperty('mandal-fill', 'fill-opacity', plain ? 0 : ['case', ['boolean', ['feature-state', 'sel'], false], sat ? 0.04 : 0.12, ['boolean', ['feature-state', 'hl'], false], sat ? 0.3 : 0.5, sat ? 0.1 : 0.32])
     map.setPaintProperty('mandal-line', 'line-color', sat ? '#ffffff' : '#1e293b')
     map.setPaintProperty('mandal-line', 'line-opacity', sat ? 0.8 : 0.55)
     map.setPaintProperty('village-line', 'line-color', sat ? '#f8fafc' : '#334155')
     map.setPaintProperty('district-line', 'line-color', sat ? '#fde047' : '#0b1220')
-  }, [p.basemap, ready, googleOk])
+  }, [p.basemap, ready, googleOk, p.paint.style.plainBase, p.paintOn, p.paint.paints])
 
   // focus on filter change
   useEffect(() => {
@@ -448,7 +577,7 @@ export function MapView(p: Props) {
         <div className="pointer-events-auto rounded-xl bg-white/95 px-3 py-2 shadow-lift ring-1 ring-ink-100 backdrop-blur">
           <p className="text-[9.5px] font-bold uppercase tracking-[0.16em] text-ink-400">{p.scopeKicker}</p>
           <p className="font-display text-[14px] font-extrabold text-ink-950">{p.scopeName}</p>
-          <p className="text-[11px] text-ink-500">Click {p.clickTarget === 'village' ? 'villages' : 'mandals'} to {p.clickTarget === 'village' ? 'add, exclude or remove' : 'select or remove'}</p>
+          <p className="text-[11px] text-ink-500">{p.paintOn ? (p.paintTool === 'pan' ? 'Paint mode · moving the map' : `Paint mode · ${p.paintTool === 'eraser' ? 'erasing' : 'painting'} ${({ mandal: 'mandals', village: 'villages', ac: 'ACs', pc: 'PCs', district: 'districts' } as const)[p.paintLevel]}`) : null}{p.paintOn ? null : <>Click {p.clickTarget === 'village' ? 'villages' : 'mandals'} to {p.clickTarget === 'village' ? 'add, exclude or remove' : 'select or remove'}</>}</p>
         </div>
         <div className="pointer-events-auto flex gap-1 rounded-xl bg-white/95 p-1 shadow-lift ring-1 ring-ink-100">
           {(['light', 'satellite', ...(googleOk ? ['google'] : [])] as BasemapMode[]).map((b) => (
@@ -458,7 +587,7 @@ export function MapView(p: Props) {
           ))}
         </div>
       </div>
-      <div className={cx('absolute bottom-10 flex flex-col gap-2', full && showStats ? 'left-3 items-start' : 'right-3 items-end')}>
+      <div className={cx('absolute bottom-10 flex flex-col gap-2', full && showStats ? 'left-3 items-start' : 'right-3 items-end', p.paintOn || (full && p.paint.style.legend === 'bl' && Object.keys(p.paint.paints).length) ? 'hidden' : '')}>
         <div className="rounded-xl bg-white/55 p-2 shadow-lift ring-1 ring-white/60 backdrop-blur-md">
           <p className="mb-1.5 px-1 text-[9.5px] font-bold uppercase tracking-[0.16em] text-ink-700">Selection granularity</p>
           <div className="flex gap-1">
@@ -480,6 +609,9 @@ export function MapView(p: Props) {
         </div>
       </div>
       <div className="absolute right-12 top-3 flex gap-1.5">
+        <button onClick={p.onTogglePaint} data-testid="paint-toggle" className={cx(btn, 'shadow-lift ring-1', p.paintOn ? 'bg-gold-500 text-ink-950 ring-gold-500' : 'bg-white/95 text-ink-700 ring-ink-100 hover:bg-white')}>
+          <Brush className="h-3.5 w-3.5" /> {p.paintOn ? 'Painting' : 'Paint'}
+        </button>
         <button onClick={fitSelection} className={cx(btn, 'bg-white/95 text-ink-700 shadow-lift ring-1 ring-ink-100 hover:bg-white')}>
           <Crosshair className="h-3.5 w-3.5" /> Fit to selection
         </button>
@@ -492,7 +624,9 @@ export function MapView(p: Props) {
           {full ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />} {full ? 'Exit full screen' : 'Full screen'}
         </button>
       </div>
-      {full && showStats ? <StatsOverlay a={p.stats} kicker={p.scopeKicker} name={p.scopeName} /> : null}
+      {p.paintLegend}
+      {p.paintOn ? <div className="pointer-events-none absolute bottom-10 right-3 top-14 z-[11] flex">{p.paintPanel}</div> : null}
+      {full && showStats && !p.paintOn ? <StatsOverlay a={p.stats} kicker={p.scopeKicker} name={p.scopeName} /> : null}
       {hover ? (
         <div className="pointer-events-none absolute z-10 w-[260px] rounded-xl bg-ink-950/95 px-3 py-2.5 text-white shadow-lift" style={{ left: Math.min(hover.x + 14, (box.current?.clientWidth ?? 600) - 270), top: Math.max(hover.y - 10, 8) }}>
           <p className="text-[9.5px] font-bold uppercase tracking-[0.16em] text-gold-300">{hover.html.kicker}</p>
